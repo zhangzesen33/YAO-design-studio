@@ -15,10 +15,12 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
 from typing import Any
 from urllib.parse import unquote, urlparse
 from urllib import error as urlerror
@@ -30,6 +32,10 @@ DATA_ROOT = Path(os.environ.get("YAO_DESIGN_STUDIO_DATA_ROOT") or APP_ROOT).reso
 STATIC_ROOT = APP_ROOT / "static"
 WORK_ROOT = DATA_ROOT / "work"
 UPLOAD_ROOT = WORK_ROOT / "uploads"
+CANVAS_ROOT = WORK_ROOT / "canvas"
+CANVAS_ASSETS = CANVAS_ROOT / "assets"
+CANVAS_PROJECTS = CANVAS_ROOT / "projects"
+CANVAS_STATIC = STATIC_ROOT / "canvas"
 OUTPUT_ROOT = DATA_ROOT / "outputs"
 H3_CLIENT_SCRIPT = APP_ROOT / "vendor" / "tokenhub_h3_client.py"
 TOKENHUB_KEYCHAIN_SERVICE = "TOKENHUB_API_KEY"
@@ -56,6 +62,10 @@ SEEDANCE_MODELS = {
 SEEDANCE_TASKS_PATH = "/contents/generations/tasks"
 MAX_UPLOAD_BYTES = 52 * 1024 * 1024
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,180}$")
+PROJECT_ID_RE = re.compile(r"[a-f0-9]{32}")
+CANVAS_IMAGE_RE = re.compile(r"[a-f0-9]{32}\.(?:jpg|png|webp)")
+MAX_CANVAS_IMAGE_BYTES = 30 * 1024 * 1024
+CANVAS_LOCK = Lock()
 
 
 def json_bytes(value: dict[str, Any]) -> bytes:
@@ -286,6 +296,57 @@ def image_data_url(path: str) -> str:
     return f"data:{mime_type};base64,{base64.b64encode(content).decode('ascii')}"
 
 
+def canvas_image_path(asset_id: str) -> Path:
+    if not CANVAS_IMAGE_RE.fullmatch(asset_id):
+        raise ValueError("图片素材 ID 不正确。")
+    path = CANVAS_ASSETS / asset_id
+    if not path.is_file():
+        raise ValueError("画布上的图片素材已找不到，请重新添加。")
+    return path
+
+
+def save_canvas_image(form: cgi.FieldStorage) -> dict[str, str]:
+    item = form["image"] if "image" in form else None
+    if item is None or isinstance(item, list) or not getattr(item, "filename", None):
+        raise ValueError("请选择一张图片。")
+    payload = item.file.read(MAX_CANVAS_IMAGE_BYTES + 1)
+    if len(payload) > MAX_CANVAS_IMAGE_BYTES:
+        raise ValueError("单张图片不能超过 30 MiB。")
+    if payload.startswith(b"\xff\xd8\xff"):
+        suffix = "jpg"
+    elif payload.startswith(b"\x89PNG\r\n\x1a\n"):
+        suffix = "png"
+    elif payload.startswith(b"RIFF") and payload[8:12] == b"WEBP":
+        suffix = "webp"
+    else:
+        raise ValueError("画布支持 JPG、PNG 和 WebP 图片。")
+    asset_id = f"{uuid.uuid4().hex}.{suffix}"
+    CANVAS_ASSETS.mkdir(parents=True, exist_ok=True)
+    (CANVAS_ASSETS / asset_id).write_bytes(payload)
+    return {"id": asset_id, "name": Path(item.filename).name[:160]}
+
+
+def canvas_project_path(project_id: str) -> Path:
+    if not PROJECT_ID_RE.fullmatch(project_id):
+        raise ValueError("画布 ID 不正确。")
+    return CANVAS_PROJECTS / f"{project_id}.json"
+
+
+def canvas_project_summary(project: dict[str, Any]) -> dict[str, Any]:
+    return {key: project[key] for key in ("id", "name", "updated_at", "cover", "revision")}
+
+
+def write_canvas_project(project: dict[str, Any]) -> None:
+    path = canvas_project_path(project["id"])
+    CANVAS_PROJECTS.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    try:
+        temporary.write_bytes(json_bytes(project))
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def safe_output_stem(task_id: str) -> str:
     stem = "".join(character if character.isalnum() or character in {"-", "_"} else "_" for character in task_id)
     return stem[:180] or "apimart-image"
@@ -342,12 +403,14 @@ def download_apimart_images(task_id: str, task: dict[str, Any]) -> tuple[list[st
 
 
 def download_seedance_video(task_id: str, task: dict[str, Any]) -> str:
+    destination = OUTPUT_ROOT / f"seedance-{safe_output_stem(task_id)}.mp4"
+    if destination.is_file():
+        return relative_file_url(str(destination)) or ""
     content = task.get("content")
     video_url = content.get("video_url") if isinstance(content, dict) else None
     if not isinstance(video_url, str) or not video_url.startswith(("http://", "https://")):
         raise ValueError("Seedance 任务已完成，但未返回视频下载地址。")
-    destination = OUTPUT_ROOT / f"seedance-{safe_output_stem(task_id)}.mp4"
-    temporary = destination.with_suffix(".mp4.part")
+    temporary = destination.with_suffix(f".{uuid.uuid4().hex}.part")
     request = urlrequest.Request(video_url, headers={"User-Agent": "MiniMax-H3-Studio/1.0"})
     try:
         with urlrequest.urlopen(request, timeout=180) as response, temporary.open("wb") as handle:
@@ -387,10 +450,88 @@ class AppHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(content)
 
+    def send_video(self, path: Path) -> None:
+        try:
+            source = path.open("rb")
+        except OSError:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        with source:
+            length = os.fstat(source.fileno()).st_size
+            header = self.headers.get("Range")
+            start, end = 0, length - 1
+            status = HTTPStatus.OK
+            if header:
+                match = re.fullmatch(r"bytes=(\d*)-(\d*)", header)
+                if match and match[1]:
+                    start = int(match[1])
+                    end = min(int(match[2]), end) if match[2] else end
+                elif match and match[2]:
+                    start = max(0, length - int(match[2]))
+                if not match or not (match[1] or match[2]) or start > end:
+                    self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                    self.send_header("Content-Range", f"bytes */{length}")
+                    self.end_headers()
+                    return
+                status = HTTPStatus.PARTIAL_CONTENT
+            remaining = end - start + 1
+            self.send_response(status)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(remaining))
+            self.send_header("Cache-Control", "no-store")
+            if header:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{length}")
+            self.end_headers()
+            source.seek(start)
+            try:
+                while remaining:
+                    chunk = source.read(min(remaining, 1024 * 1024))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError):
+                return
+
     def do_GET(self) -> None:  # noqa: N802
         path = unquote(urlparse(self.path).path)
         if path in {"/", "/index.html"}:
             self.send_file(STATIC_ROOT / "index.html")
+            return
+        if path in {"/canvas", "/canvas/"} or re.fullmatch(r"/canvas/[a-f0-9]{32}/?", path):
+            self.send_file(CANVAS_STATIC / "index.html")
+            return
+        if path.startswith("/canvas-static/"):
+            candidate = (CANVAS_STATIC / path.removeprefix("/canvas-static/")).resolve()
+            if not candidate.is_relative_to(CANVAS_STATIC.resolve()):
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self.send_file(candidate)
+            return
+        if path.startswith("/canvas-assets/"):
+            try:
+                candidate = canvas_image_path(path.removeprefix("/canvas-assets/"))
+            except ValueError:
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self.send_file(candidate)
+            return
+        if path == "/api/canvas/projects":
+            projects = [
+                canvas_project_summary(json.loads(file.read_bytes()))
+                for file in CANVAS_PROJECTS.glob("*.json")
+            ]
+            projects.sort(key=lambda project: project["updated_at"], reverse=True)
+            self.send_json(HTTPStatus.OK, {"projects": projects})
+            return
+        if path.startswith("/api/canvas/projects/"):
+            try:
+                project = json.loads(canvas_project_path(path.rsplit("/", 1)[-1]).read_bytes())
+            except (ValueError, FileNotFoundError):
+                self.send_json(HTTPStatus.NOT_FOUND, {"error": "找不到这张画布。"})
+                return
+            self.send_json(HTTPStatus.OK, project)
             return
         if path.startswith("/figma-assets/"):
             try:
@@ -429,7 +570,10 @@ class AppHandler(BaseHTTPRequestHandler):
             except ValueError:
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
-            self.send_file(candidate)
+            if candidate.suffix.lower() == ".mp4":
+                self.send_video(candidate)
+            else:
+                self.send_file(candidate)
             return
         self.send_error(HTTPStatus.NOT_FOUND)
 
@@ -448,10 +592,56 @@ class AppHandler(BaseHTTPRequestHandler):
             keep_blank_values=True,
         )
 
+    def save_canvas_project(self, path: str) -> None:
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 0 < length <= 8 * 1024 * 1024:
+            raise ValueError("画布保存请求过大或为空。")
+        body = json.loads(self.rfile.read(length))
+        if not isinstance(body, dict):
+            raise ValueError("画布保存请求格式不正确。")
+        with CANVAS_LOCK:
+            if path == "/api/canvas/projects":
+                project = {
+                    "id": uuid.uuid4().hex, "name": "未命名画布", "cover": "",
+                    "revision": 0, "updated_at": int(time.time() * 1000), "snapshot": None,
+                }
+                write_canvas_project(project)
+                self.send_json(HTTPStatus.CREATED, canvas_project_summary(project))
+                return
+            file = canvas_project_path(path.rsplit("/", 1)[-1])
+            if not file.is_file():
+                self.send_json(HTTPStatus.NOT_FOUND, {"error": "找不到这张画布。"})
+                return
+            project = json.loads(file.read_bytes())
+            if body.get("revision") != project["revision"]:
+                self.send_json(HTTPStatus.CONFLICT, {"error": "这张画布已在另一窗口保存，请刷新后继续编辑。"})
+                return
+            name = body.get("name")
+            cover = body.get("cover")
+            snapshot = body.get("snapshot")
+            if not isinstance(name, str) or not isinstance(snapshot, dict) or not isinstance(cover, str):
+                raise ValueError("画布保存请求缺少必要字段。")
+            if cover:
+                canvas_image_path(cover)
+            project.update(name=name.strip()[:80] or "未命名画布", cover=cover, snapshot=snapshot,
+                           revision=project["revision"] + 1, updated_at=int(time.time() * 1000))
+            write_canvas_project(project)
+        self.send_json(HTTPStatus.OK, canvas_project_summary(project))
+
     def do_POST(self) -> None:  # noqa: N802
         path = urlparse(self.path).path
         try:
+            origin = self.headers.get("Origin")
+            if origin and origin != f"http://{self.headers.get('Host')}":
+                self.send_json(HTTPStatus.FORBIDDEN, {"error": "请在本机工作台中操作。"})
+                return
+            if path == "/api/canvas/projects" or path.startswith("/api/canvas/projects/"):
+                self.save_canvas_project(path)
+                return
             form = self.parse_form()
+            if path == "/api/canvas/assets":
+                self.send_json(HTTPStatus.CREATED, save_canvas_image(form))
+                return
             if path == "/api/key":
                 provider = field_value(form, "provider") or "tokenhub"
                 save_key(provider, field_value(form, "key"))
@@ -650,11 +840,34 @@ class AppHandler(BaseHTTPRequestHandler):
         job_uploads.mkdir(parents=True, exist_ok=True)
         content: list[dict[str, Any]] = [{"type": "text", "text": prompt}]
 
+        frame_asset = field_value(form, "first_frame_asset_id")
+        last_frame_asset = field_value(form, "last_frame_asset_id")
+        reference_assets = field_values(form, "reference_image_asset_ids")
+        if ((frame_asset or last_frame_asset) and selected_mode != "frames") or (reference_assets and selected_mode != "reference"):
+            raise ValueError("图片端口与视频模式不匹配。")
+        if len(reference_assets) > profile["reference_limits"][0]:
+            raise ValueError(f"{label} 最多可连接 {profile['reference_limits'][0]} 张参考图。")
+        reference_paths = [canvas_image_path(asset) for asset in reference_assets]
+        if sum(path.stat().st_size for path in reference_paths) > 45 * 1024 * 1024:
+            raise ValueError("参考图片合计超过 45 MiB，请减少素材大小。")
+
         if selected_mode == "frames":
             first_files = saved_uploads(form, "first_frame_file", job_uploads)
             last_files = saved_uploads(form, "last_frame_file", job_uploads)
             first_url = field_value(form, "first_frame_url")
             last_url = field_value(form, "last_frame_url")
+            if frame_asset and last_frame_asset:
+                frame_paths = (canvas_image_path(frame_asset), canvas_image_path(last_frame_asset))
+                if sum(path.stat().st_size for path in frame_paths) > 45 * 1024 * 1024:
+                    raise ValueError("首尾帧图片合计不能超过 45 MiB。")
+            if frame_asset:
+                if first_files or first_url:
+                    raise ValueError("首帧只能使用一张图片。")
+                first_url = image_data_url(str(canvas_image_path(frame_asset)))
+            if last_frame_asset:
+                if last_files or last_url:
+                    raise ValueError("尾帧只能使用一张图片。")
+                last_url = image_data_url(str(canvas_image_path(last_frame_asset)))
             if len(first_files) > 1 or len(last_files) > 1:
                 raise ValueError("首帧和尾帧各只能上传一张图片。")
             first_source = image_data_url(first_files[0]) if first_files else first_url
@@ -669,7 +882,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 content.append({"type": "image_url", "image_url": {"url": last_source}, "role": "last_frame"})
         elif selected_mode == "reference":
             image_files = saved_uploads(form, "reference_image_files", job_uploads)
-            image_urls = field_values(form, "reference_image_urls") + [image_data_url(path) for path in image_files]
+            image_urls = field_values(form, "reference_image_urls")
+            image_urls += [image_data_url(str(path)) for path in [*image_files, *reference_paths]]
             video_urls = field_values(form, "reference_video_urls")
             audio_urls = field_values(form, "reference_audio_urls")
             for field_name in ("reference_video_files", "reference_audio_files"):

@@ -32,3 +32,14 @@ MiniMax H3 任务提交到 TokenHub，Midjourney 任务提交到 APIMart。页�
 从本仓库 [Releases](../../releases/latest) 下载 `YAO-design-studio-macOS.zip`，解压后即可分享整个工作台。收件人用 `start.command` 启动，以后双击文件夹内的 `更新工作台.command` 检查更新。更新成功后，关闭旧的启动终端，再打开 `start.command`。已生成文件、上传记录、浏览器任务队列和钥匙串密钥会保留。
 
 维护者将改动推到 `main` 后，创建并推送一个更高的版本标签，例如 `v1.0.1`。GitHub Actions 会构建工作台压缩包及更新文件，并发布 GitHub Release。收件人继续从同一个仓库更新。
+
+## 画布 MVP
+
+
+打开首页的「画布」并创建项目。可以粘贴或拖入 JPG、PNG、WebP 图片。创建视频节点后，从图片右侧端口连到视频左侧的素材入口。点击视频节点，在底部面板填写提示词和参数。默认使用智能参考。切到首尾帧时最多接两张图，按顺序作为首帧和尾帧，面板内可交换顺序。点击「生成视频」会向已配置的要务网关提交任务。
+
+画布、任务 ID 和图片保存在工作台的 `work/canvas/`，完成的视频存入工作台的 `outputs/`。刷新页面时会恢复画布，并续查进行中的任务。
+
+画布前端已预编译，可以直接使用原有 Python 启动脚本。如需修改画布前端，在 `canvas-frontend/` 用 Node.js 22.12+ 执行 `npm ci`、`npm run check` 和 `npm run build`，然后把 `dist/` 的内容部署到 `static/canvas/`。tldraw SDK 按 `canvas-frontend/TLDRAW-LICENSE.md` 使用，画布分支供本机开发试用。
+
+如需与现有工作台同时运行，可用 `./start.command 8124` 为此分支指定另一个端口。

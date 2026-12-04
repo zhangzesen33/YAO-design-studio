@@ -1,0 +1,9 @@
+{
+  "name": "yaosheji-canvas",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {"build": "vite build", "check": "tsc --noEmit"},
+  "dependencies": {"@tldraw/assets": "5.6.1", "react": "19.2.4", "react-dom": "19.2.4", "tldraw": "5.6.1"},
+  "devDependencies": {"@types/react": "^19.2.0", "@types/react-dom": "^19.2.0", "typescript": "^5.9.3", "vite": "8.3.8"}
+}

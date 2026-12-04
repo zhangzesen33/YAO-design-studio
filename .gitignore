@@ -17,3 +17,6 @@ __pycache__/
 *.pfx
 credentials.json
 secrets.json
+
+/canvas-frontend/node_modules/
+/canvas-frontend/dist/
