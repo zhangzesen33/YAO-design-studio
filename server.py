@@ -213,6 +213,27 @@ def apimart_request(method: str, path: str, key: str, payload: dict[str, Any] | 
     return parsed
 
 
+def seedance_error_message(details: dict[str, Any], key: str, fallback: str, request_id: str | None = None) -> str:
+    error = details.get("error")
+    error_info = error if isinstance(error, dict) else {}
+    detail = details.get("detail")
+    if isinstance(detail, list):
+        # Validation errors can include the full submitted input. Read only their messages.
+        detail = "；".join(
+            item["msg"] for item in detail[:3]
+            if isinstance(item, dict) and isinstance(item.get("msg"), str)
+        )
+    candidates = (error_info.get("message"), error, detail, details.get("message"), details.get("desc"))
+    message = next((value.strip() for value in candidates if isinstance(value, str) and value.strip()), fallback)
+    code = error_info.get("code") or details.get("code")
+    if isinstance(code, (str, int)) and str(code) not in message:
+        message = f"{message}（错误码 {code}）"
+    request_id = request_id or details.get("request_id") or details.get("requestId") or error_info.get("request_id")
+    if isinstance(request_id, str) and request_id:
+        message = f"{message}（请求 ID {request_id}）"
+    return message.replace(key, "[已隐藏]")
+
+
 def seedance_api_request(method: str, path: str, key: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
     request = urlrequest.Request(
@@ -228,18 +249,17 @@ def seedance_api_request(method: str, path: str, key: str, payload: dict[str, An
     try:
         with urlrequest.urlopen(request, timeout=90) as response:
             raw = response.read()
+            request_id = response.headers.get("x-request-id")
     except urlerror.HTTPError as error:
         raw = error.read()
         try:
             details = json.loads(raw.decode("utf-8"))
-            error_info = details.get("error") if isinstance(details, dict) else None
-            message = error_info.get("message") if isinstance(error_info, dict) else None
         except (json.JSONDecodeError, UnicodeDecodeError):
-            message = None
-        message = str(message or f"要务网关请求失败（HTTP {error.code}）。").replace(key, "[已隐藏]")
-        request_id = (error.headers or {}).get("x-request-id")
-        if request_id:
-            message += f"（请求 ID {request_id}）"
+            details = None
+        message = seedance_error_message(
+            details if isinstance(details, dict) else {}, key,
+            f"要务网关请求失败（HTTP {error.code}）。", (error.headers or {}).get("x-request-id"),
+        )
         raise ValueError(message) from None
     except urlerror.URLError as error:
         raise ValueError(f"无法连接要务网关：{error.reason}") from None
@@ -249,9 +269,8 @@ def seedance_api_request(method: str, path: str, key: str, payload: dict[str, An
         raise ValueError("要务网关返回了无法解析的响应。") from None
     if not isinstance(parsed, dict):
         raise ValueError("要务网关返回了异常响应。")
-    if isinstance(parsed.get("error"), dict) and str(parsed.get("status", "")).lower() not in {"failed", "cancelled", "expired"}:
-        message = str(parsed["error"].get("message") or "要务网关请求失败。")
-        raise ValueError(message.replace(key, "[已隐藏]"))
+    if parsed.get("error") and str(parsed.get("status", "")).lower() not in {"failed", "cancelled", "expired"}:
+        raise ValueError(seedance_error_message(parsed, key, "要务网关请求失败。", request_id))
     return parsed
 
 
