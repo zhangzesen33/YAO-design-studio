@@ -13,10 +13,12 @@ import mimetypes
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import uuid
 from http import HTTPStatus
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -37,6 +39,9 @@ APIMART_KEYCHAIN_SERVICE = "APIMART_API_KEY"
 APIMART_BASE_URL = "https://api.apimart.ai"
 QALLM_KEYCHAIN_SERVICE = "com.openai.codex.mechlabs.seedance"
 QALLM_BASE_URL = "https://qallm-api.mechlabs.cn/v1"
+SEEDREAM_IMAGE_MODEL = "doubao-seedream-5-5-261028"
+SEEDREAM_MAX_REFERENCE_IMAGES = 10
+GPT_IMAGE_MODELS = {"gpt-image-2.5-flare", "gpt-image-2.5-sunburst"}
 SEEDANCE_MODELS = {
     "seedance-2.0": {
         "id": "doubao-seedance-2-0",
@@ -213,7 +218,7 @@ def apimart_request(method: str, path: str, key: str, payload: dict[str, Any] | 
     return parsed
 
 
-def seedance_error_message(details: dict[str, Any], key: str, fallback: str, request_id: str | None = None) -> str:
+def qallm_error_message(details: dict[str, Any], key: str, fallback: str, request_id: str | None = None) -> str:
     error = details.get("error")
     error_info = error if isinstance(error, dict) else {}
     detail = details.get("detail")
@@ -256,7 +261,7 @@ def seedance_api_request(method: str, path: str, key: str, payload: dict[str, An
             details = json.loads(raw.decode("utf-8"))
         except (json.JSONDecodeError, UnicodeDecodeError):
             details = None
-        message = seedance_error_message(
+        message = qallm_error_message(
             details if isinstance(details, dict) else {}, key,
             f"要务网关请求失败（HTTP {error.code}）。", (error.headers or {}).get("x-request-id"),
         )
@@ -270,8 +275,148 @@ def seedance_api_request(method: str, path: str, key: str, payload: dict[str, An
     if not isinstance(parsed, dict):
         raise ValueError("要务网关返回了异常响应。")
     if parsed.get("error") and str(parsed.get("status", "")).lower() not in {"failed", "cancelled", "expired"}:
-        raise ValueError(seedance_error_message(parsed, key, "要务网关请求失败。", request_id))
+        raise ValueError(qallm_error_message(parsed, key, "要务网关请求失败。", request_id))
     return parsed
+
+
+def qallm_image_payload(form: cgi.FieldStorage, model: str) -> dict[str, Any]:
+    if model != SEEDREAM_IMAGE_MODEL and model not in GPT_IMAGE_MODELS:
+        raise ValueError("要务网关图片模型不正确。")
+    prompt = field_value(form, "prompt")
+    if not prompt:
+        raise ValueError("请填写图片提示词。")
+    if model == SEEDREAM_IMAGE_MODEL:
+        size = field_value(form, "size") or "2K"
+        if size not in {"1K", "1.5K", "2K"}:
+            raise ValueError("Seedream 5.5 的清晰度须为 1K、1.5K 或 2K。")
+        ratio = field_value(form, "ratio")
+        if ratio:
+            if ratio not in {"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}:
+                raise ValueError("Seedream 5.5 图片比例不正确。")
+            prompt = f"画幅宽高比为 {ratio}。\n{prompt}"
+        payload = {"model": model, "prompt": prompt, "size": size, "n": 1, "watermark": False, "response_format": "url"}
+        return {**payload, **qallm_image_references(form, model)}
+    size = field_value(form, "size") or "1024x1024"
+    if size not in {"1024x1024", "1536x1024", "1024x1536"}:
+        raise ValueError("GPT Image 2.5 图片尺寸不正确。")
+    quality = field_value(form, "quality") or "medium"
+    if quality not in {"low", "medium", "high"}:
+        raise ValueError("GPT Image 2.5 图片质量不正确。")
+    payload = {"model": model, "prompt": prompt, "size": size, "quality": quality, "output_format": "png"}
+    return {**payload, **qallm_image_references(form, model)}
+
+
+def image_content_type(content: bytes) -> str | None:
+    if content.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if content.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if content[:4] == b"RIFF" and content[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def qallm_image_references(form: cgi.FieldStorage, model: str) -> dict[str, Any]:
+    if "reference_image_files" not in form:
+        return {}
+    uploads = form["reference_image_files"]
+    if not isinstance(uploads, list):
+        uploads = [uploads]
+    if model == SEEDREAM_IMAGE_MODEL and len(uploads) > SEEDREAM_MAX_REFERENCE_IMAGES:
+        raise ValueError(f"Seedream 5.5 最多支持 {SEEDREAM_MAX_REFERENCE_IMAGES} 张参考图。")
+    references = []
+    for upload in uploads:
+        if not upload.filename or upload.file is None:
+            raise ValueError("请上传有效的参考图文件。")
+        content = upload.file.read(MAX_UPLOAD_BYTES + 1)
+        if len(content) > MAX_UPLOAD_BYTES:
+            raise ValueError("单张参考图不能超过 52 MiB。")
+        mime = image_content_type(content)
+        if not mime:
+            raise ValueError("要务网关的参考图请使用 PNG、JPEG 或 WebP。")
+        references.append((mime, base64.b64encode(content).decode("ascii")))
+    if model == SEEDREAM_IMAGE_MODEL:
+        return {"image": [f"data:{mime};base64,{encoded}" for mime, encoded in references]}
+    if len(references) == 1:
+        mime, encoded = references[0]
+        return {"image": encoded, "image_mime": mime}
+    return {"images": [{"image_url": f"data:{mime};base64,{encoded}"} for mime, encoded in references]}
+
+
+def read_qallm_image(response, key: str, request_id: str | None) -> bytes:
+    chunks: list[str] = []
+    event_lines: list[bytes] = []
+    complete = False
+    for line in response:
+        line = line.rstrip(b"\r\n")
+        if line.startswith(b"data:"):
+            event_lines.append(line[5:].lstrip(b" "))
+        if line or not event_lines:
+            continue
+        data = b"\n".join(event_lines)
+        event_lines.clear()
+        if data == b"[DONE]":
+            if complete and chunks:
+                try:
+                    return base64.b64decode("".join(chunks), validate=True)
+                except ValueError:
+                    raise ValueError(qallm_error_message({}, key, "要务网关返回了无效的图片数据。", request_id)) from None
+            break
+        try:
+            event = json.loads(data)
+        except ValueError:
+            event = None
+        if not isinstance(event, dict):
+            raise ValueError(qallm_error_message({}, key, "要务网关返回了无效的图片事件。", request_id))
+        if event.get("error"):
+            message = qallm_error_message(event, key, "要务网关图片生成失败。", request_id)
+            raise ValueError(message)
+        chunk = event.get("b64_chunk")
+        if isinstance(chunk, str):
+            chunks.append(chunk)
+        if isinstance(event.get("complete"), dict):
+            complete = True
+    raise ValueError(qallm_error_message({}, key, "要务网关图片流未完整接收，请先查询请求状态。", request_id))
+
+
+def generate_qallm_image(payload: dict[str, Any], key: str) -> dict[str, Any]:
+    uses_gpt_edit = payload["model"] in GPT_IMAGE_MODELS and ("image" in payload or "images" in payload)
+    action = "edits" if uses_gpt_edit else "generations"
+    request = urlrequest.Request(
+        f"{QALLM_BASE_URL}/images/{action}", data=json_bytes(payload), method="POST",
+        headers={"Content-Type": "application/json", "Accept": "text/event-stream"},
+    )
+    request.add_unredirected_header("Authorization", f"Bearer {key}")
+    request_id = None
+    try:
+        with urlrequest.urlopen(request, timeout=300) as response:
+            request_id = response.headers.get("x-request-id")
+            content = read_qallm_image(response, key, request_id)
+    except urlerror.HTTPError as error:
+        with error:
+            try:
+                details = json.load(error)
+            except ValueError:
+                details = None
+        raise ValueError(qallm_error_message(
+            details if isinstance(details, dict) else {}, key,
+            f"要务网关图片请求失败（HTTP {error.code}）。", (error.headers or {}).get("x-request-id"),
+        )) from None
+    except (urlerror.URLError, socket.timeout, HTTPException):
+        raise ValueError(qallm_error_message({}, key, "要务网关连接中断或超时，请先查询请求状态。", request_id)) from None
+
+    suffix = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}.get(image_content_type(content))
+    if not suffix:
+        raise ValueError(qallm_error_message({}, key, "要务网关返回了无法识别的图片格式。", request_id))
+    task_id = f"{payload['model']}-{uuid.uuid4().hex}"
+    destination = OUTPUT_ROOT / f"{task_id}{suffix}"
+    temporary = destination.with_suffix(f"{suffix}.part")
+    try:
+        temporary.write_bytes(content)
+        temporary.replace(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return {"task_id": task_id, "status": "completed", "image_paths": [relative_file_url(str(destination))]}
 
 
 def image_data_url(path: str) -> str:
@@ -505,6 +650,14 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json(HTTPStatus.OK, response)
                 return
             if path == "/api/images/generate":
+                model = field_value(form, "model")
+                if model:
+                    key = secret_for("qallm")
+                    if not key:
+                        self.send_json(HTTPStatus.PRECONDITION_REQUIRED, {"error": "请先配置要务测试网关 QALLM_API_KEY。", "type": "missing_key"})
+                        return
+                    self.send_json(HTTPStatus.OK, generate_qallm_image(qallm_image_payload(form, model), key))
+                    return
                 if not key_is_configured("apimart"):
                     self.send_json(HTTPStatus.PRECONDITION_REQUIRED, {"error": "请先在本机钥匙串中配置 APIMart API Key。", "type": "missing_key"})
                     return

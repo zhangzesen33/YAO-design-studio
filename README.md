@@ -1,13 +1,13 @@
 # YAO-design-studio
 
-一个仅监听 `127.0.0.1` 的本地可视化控制台。它内置 TokenHub MiniMax H3 客户端，也可通过要务网关调用 Seedance 2.0 和 2.5 生成视频，通过 APIMart 调用 Midjourney 生图。可独立运行。
+一个仅监听 `127.0.0.1` 的本地可视化控制台。它通过 TokenHub 调用 MiniMax H3，通过要务网关调用 Seedance 视频模型和 Seedream、GPT Image 图片模型，通过 APIMart 调用 Midjourney 生图。可独立运行。
 
 ## 运行要求
 
 - macOS（用于通过钥匙串保存 Key、在 Finder 中打开生成视频）；
 - 用户自己的 TokenHub API Key（用于 MiniMax H3 视频）；
-- 用户自己的 APIMart API Key（仅在使用“生成图片”页签时需要）；
-- 用户自己的要务国内测试网关 API Key（仅在使用 Seedance 时需要）。
+- 用户自己的 APIMart API Key（用于 Midjourney）；
+- 用户自己的要务国内测试网关 API Key（用于 Seedance、Seedream 5.5 和 GPT Image 2.5）。
 
 双击 `start.command` 时，会优先使用本机的 Python 3.9–3.12。需要时会从 Astral 的
 python-build-standalone 下载对应 Mac 架构的 Python 3.12 到 `.runtime/`，后续启动直接复用。
@@ -25,7 +25,9 @@ cd '/你解压工具包的位置/YAO-design-studio'
 
 Seedance 2.0 和 2.5 共用要务国内测试网关 `https://qallm-api.mechlabs.cn/v1`，模型 ID 分别为 `doubao-seedance-2-0` 和 `doubao-seedance-2-5`。工作台的清晰度菜单提供 480p、720p 和 1080p。工作台优先读取进程环境中的 `QALLM_API_KEY`，其次读取 macOS 钥匙串中服务 `com.openai.codex.mechlabs.seedance`、账户 `QALLM_API_KEY` 对应的密码。若已通过本地 Seedance 技能配置同一条钥匙串记录，工作台启动后会直接读取。 [要务网关接入指南](https://qallm-api.mechlabs.cn/guide#video-generation)
 
-MiniMax H3 任务提交到 TokenHub，Midjourney 任务提交到 APIMart。页面会轮询任务状态，显示失败原因，并把成功结果下载到本目录下的 `outputs/`。
+进入“生成图片”时默认选择 Image 2.5 Sunburst，也可切换到 Seedream 5.5、Image 2.5 Flare 或 Midjourney。Seedream 和两款 GPT Image 2.5 通过要务网关调用，复用 `QALLM_API_KEY`。Seedream 5.5 支持文生图和最多 10 张参考图的图生图，提供 1K、1.5K 和 2K。选定的画幅作为提示词写入，实际尺寸以回图为准。两款 GPT Image 2.5 提供方形、横图、竖图尺寸及三档画质，添加 PNG、JPEG 或 WebP 参考图时走图片编辑接口。图片流完整接收后，工作台会将原始图片保存到 `outputs/`，并在队列显示完成记录。[要务网关图片接口](https://qallm-api.mechlabs.cn/guide#image-generation)
+
+MiniMax H3 任务提交到 TokenHub，Midjourney 任务提交到 APIMart。页面会轮询异步任务状态，显示失败原因，并把成功结果下载到 `outputs/`。
 
 ## 分享和更新
 

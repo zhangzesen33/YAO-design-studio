@@ -36,6 +36,14 @@
       .flash { min-height: 18px; margin: 10px 0 0; color: #d04b4b; text-align: center; font-size: 12px; }.flash.success { color: #00a818; }.notice { max-width: 606px; margin: 20px auto 0; color: #475569; text-align: left; font-size: 14px; line-height: 1.58; }.notice b { color: #475569; }
       dialog { width: min(540px, calc(100% - 32px)); padding: 26px; border: 1px solid #e0e5e9; border-radius: 18px; background: #fff; color: var(--ink); box-shadow: 0 24px 80px rgb(0 0 0 / .16); }dialog::backdrop { background: rgb(20 25 30 / .22); backdrop-filter: blur(3px); } dialog h3 { margin: 0; font-size: 21px; letter-spacing: -.05em; } dialog p { color: #7d838c; font-size: 13px; line-height: 1.7; }dialog input { width: 100%; padding: 11px 0; border: 0; border-bottom: 1px solid #dfe3e7; outline: 0; }.key-service-picker { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 18px 0 4px; }.key-service-picker button { min-height: 58px; padding: 9px 8px; border: 1px solid #e2e8f0; border-radius: 10px; color: #475569; background: #f8fafc; font-size: 13px; line-height: 1.35; }.key-service-picker button.active { border-color: #a7c7ff; color: #0f172a; background: #edf5ff; font-weight: 600; }.dialog-actions { display: flex; align-items: center; gap: 12px; margin-top: 20px; }.dialog-actions button { padding: 10px 15px; border: 0; border-radius: 10px; background: var(--ink); color: #fff; }.dialog-actions .cancel { padding-left: 0; color: #757c84; background: transparent; }.toast { position: fixed; left: 50%; bottom: 30px; z-index: 10; max-width: calc(100% - 32px); padding: 10px 15px; border-radius: 10px; color: #fff; background: rgb(15 23 42 / .92); box-shadow: 0 10px 30px rgb(15 23 42 / .2); font-size: 13px; opacity: 0; pointer-events: none; transform: translate(-50%, 12px); transition: opacity .18s ease, transform .18s ease; }.toast.show { opacity: 1; transform: translate(-50%, 0); }
       @media (max-width: 760px) { .app { --header-height: 72px; width: min(100% - 48px, 600px); } main { margin-inline: 0; }.header-actions > button { min-height: 37px; padding: 0 10px; }.header-actions .hide-small { display: none; }.generation-queue { width: 100%; }.composer { padding: 16px 12px 12px; border-radius: 16px; }.asset-add { width: 72px; height: 72px; }.composer-bottom { gap: 7px; flex-wrap: nowrap; }.parameter-group { gap: 7px; }.param-select { width: 72px; min-width: 0; max-width: 72px; padding-left: 7px; font-size: 12px; }.param-select.model-select { width: 132px; max-width: 132px; }.send { width: 40px; height: 40px; }.media-grid.reference { grid-template-columns: 1fr; gap: 8px; }.media-grid { grid-template-columns: 1fr; }.switcher { width: min(392px, 100%); border-radius: 30px; }.switcher label { min-height: 42px; font-size: 13px; } }
+      .flash.pending { color: #475569; }
+      .image-mode .asset-slots { flex-shrink: 0; overflow-x: auto; }
+      @media (max-width: 410px) {
+        .composer.image-mode .composition { padding-bottom: 88px; }
+        .composer.image-mode .composer-bottom { align-items: flex-end; }
+        #imageParams:not([hidden]) { display: grid; grid-template-columns: repeat(2, 72px); }
+        #imageParams .model-select { grid-column: 1 / -1; width: 100%; max-width: none; }
+      }
     </style>
   </head>
   <body>
@@ -70,7 +78,23 @@
             <div class="composer-bottom">
               <button class="minor" id="modeButton"><strong id="modeLabel">✦ 文生视频</strong></button>
               <div class="parameter-group" id="videoParams"><select class="param-select model-select" id="videoModel" aria-label="视频模型"><option value="h3">MiniMax H3</option><option value="seedance-2.5">Seedance 2.5</option><option value="seedance-2.0">Seedance 2.0</option></select><select class="param-select" id="resolution" aria-label="清晰度"></select><select class="param-select" id="duration" aria-label="时长"></select><span class="ratio-control"><select class="param-select" id="ratio" aria-label="画幅"><option value="16:9">16:9</option><option value="9:16">9:16</option><option value="3:4">3:4</option><option value="4:3">4:3</option><option value="1:1">1:1</option><option value="21:9">21:9</option><option value="adaptive">adaptive</option></select><button class="ratio-tip" id="ratioTip" type="button" aria-label="查看首尾帧画幅说明" hidden></button></span></div>
-              <div class="parameter-group" id="imageParams" hidden><select class="param-select model-select" id="imageModel" aria-label="图片模型"><option value="8.2">Midjourney V8.2</option><option value="8.1">Midjourney V8.1</option><option value="7">Midjourney V7</option><option value="6.1">Midjourney V6.1</option><option value="5.2">Midjourney V5.2</option><option value="5.1">Midjourney V5.1</option></select><select class="param-select" id="imageRatio" aria-label="图片比例"><option value="9:16">9:16</option><option value="16:9">16:9</option><option value="1:1">1:1</option><option value="3:4">3:4</option><option value="4:3">4:3</option><option value="21:9">21:9</option></select><select class="param-select" id="imageSpeed" aria-label="图片生成速度"><option value="relax">Relax</option><option value="fast">Fast</option><option value="turbo">Turbo</option></select></div>
+              <div class="parameter-group" id="imageParams" hidden>
+                <select class="param-select model-select" id="imageModel" aria-label="图片模型">
+                  <optgroup label="Midjourney · APIMart">
+                    <option value="8.2">Midjourney V8.2</option><option value="8.1">Midjourney V8.1</option><option value="7">Midjourney V7</option><option value="6.1">Midjourney V6.1</option><option value="5.2">Midjourney V5.2</option><option value="5.1">Midjourney V5.1</option>
+                  </optgroup>
+                  <optgroup label="要务网关" data-gateway-image>
+                    <option value="doubao-seedream-5-5-261028">Seedream 5.5</option>
+                    <option value="gpt-image-2.5-flare">Image 2.5 Flare</option>
+                    <option value="gpt-image-2.5-sunburst">Image 2.5 Sunburst</option>
+                  </optgroup>
+                </select>
+                <select class="param-select" id="imageRatio" aria-label="图片比例"><option value="9:16">9:16</option><option value="16:9">16:9</option><option value="1:1">1:1</option><option value="3:4">3:4</option><option value="4:3">4:3</option><option value="21:9">21:9</option></select>
+                <select class="param-select" id="imageSpeed" aria-label="图片生成速度"><option value="relax">Relax</option><option value="fast">Fast</option><option value="turbo">Turbo</option></select>
+                <select class="param-select" id="seedreamSize" aria-label="图片清晰度" hidden><option value="1K">1K</option><option value="1.5K">1.5K</option><option value="2K" selected>2K</option></select>
+                <select class="param-select" id="gptImageSize" aria-label="图片比例" hidden><option value="1024x1024">1:1</option><option value="1536x1024">3:2</option><option value="1024x1536">2:3</option></select>
+                <select class="param-select" id="gptImageQuality" aria-label="图片质量" hidden><option value="low">低画质</option><option value="medium" selected>中画质</option><option value="high">高画质</option></select>
+              </div>
               <button class="minor" id="dryRun">⌁ 校验请求</button>
               <button class="send" id="generate" aria-label="提交生成任务"><img src="figma-assets/asset-5.svg" alt=""></button>
             </div>
@@ -81,11 +105,11 @@
           <p class="flash" id="flash" role="status"></p>
           <div class="quickbar"><button data-prompt="一段电影感的城市清晨：阳光穿过高楼缝隙，行人从斑马线慢慢穿过，固定机位，轻微胶片颗粒。"><span>/</span>电影级长镜头</button><button data-prompt="一个完整的创意分镜，人物动作自然，镜头稳定推进，环境细节持续变化。"><span>/</span>创作分镜</button><button data-prompt="保持参考主体外观，模仿参考视频的动作节奏，画面连续，无切镜。"><span>/</span>参考主体一致性</button><button data-prompt="一支 4 秒的竖屏短片，干净有节奏，适合社交媒体首屏。"><span>/</span>竖屏短片</button></div>
         </section>
-        <p class="notice"><b>本机模式：</b>API Key 通过 macOS 钥匙串保存；参考素材会随生成请求发送到所选服务。成功视频会立即下载到此工具的 <code>outputs/</code>，避免临时链接过期。</p>
+        <p class="notice"><b>本机模式：</b>API Key 保存在 macOS 钥匙串。参考素材随请求发送至所选服务，生成结果自动保存到 <code>outputs/</code>。</p>
       </main>
     </div>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
-    <dialog id="keyDialog"><form method="dialog" id="keyForm"><h3>配置本机 API Key</h3><p>选择服务后输入对应 Key。三者分别保存在 macOS 钥匙串，不存入浏览器、本项目或本地日志。</p><div class="key-service-picker" role="group" aria-label="选择密钥服务"><button type="button" class="active" data-key-provider="tokenhub">MiniMax H3</button><button type="button" data-key-provider="apimart">APIMart Midjourney</button><button type="button" data-key-provider="qallm">要务测试网关<br>Seedance 2.0 / 2.5</button></div><input id="keyInput" type="password" autocomplete="off" placeholder="TokenHub API Key" required><div class="dialog-actions"><button type="submit">写入钥匙串</button><button type="button" class="cancel" id="closeKey">取消</button></div><p class="flash" id="keyFlash"></p></form></dialog>
+    <dialog id="keyDialog"><form method="dialog" id="keyForm"><h3>配置本机 API Key</h3><p>选择服务后输入对应 Key。三者分别保存在 macOS 钥匙串，不存入浏览器、本项目或本地日志。</p><div class="key-service-picker" role="group" aria-label="选择密钥服务"><button type="button" class="active" data-key-provider="tokenhub">MiniMax H3</button><button type="button" data-key-provider="apimart">APIMart Midjourney</button><button type="button" data-key-provider="qallm">要务测试网关<br>视频和图片</button></div><input id="keyInput" type="password" autocomplete="off" placeholder="TokenHub API Key" required><div class="dialog-actions"><button type="submit">写入钥匙串</button><button type="button" class="cancel" id="closeKey">取消</button></div><p class="flash" id="keyFlash"></p></form></dialog>
     <script>
       const $ = (id) => document.getElementById(id); let toastTimer = null; const referenceItems = []; const imageReferenceItems = []; const queueTimers = new Map(); const QUEUE_STORAGE_KEY = 'minimax-h3-studio.queue.v2';
       const queueItems = [];
@@ -105,12 +129,43 @@
         $('duration').replaceChildren(...durations);
         $('duration').value = '5';
       }
-      $('videoModel').value = 'h3'; syncVideoModel(); $('ratio').value = '9:16'; $('imageModel').value = '8.2'; $('imageRatio').value = '9:16'; $('imageSpeed').value = 'relax';
+      $('videoModel').value = 'h3'; syncVideoModel(); $('ratio').value = '9:16'; $('imageRatio').value = '9:16'; $('imageSpeed').value = 'relax';
       const currentMode = () => document.querySelector('input[name=mode]:checked').value;
       const setMode = (mode) => { document.querySelector(`input[name=mode][value=${mode}]`).checked = true; modeChanged(); };
       const addFiles = (form, key, input) => [...input.files].forEach(file => form.append(key, file)); const addUrls = (form, key, input) => input.value.split(/\n|,\s*/).map(v => v.trim()).filter(Boolean).forEach(v => form.append(key, v));
       const formData = () => { const form = new FormData(), mode = currentMode(); form.append('video_model', $('videoModel').value); form.append('mode', mode); form.append('prompt', $('prompt').value); form.append('resolution', $('resolution').value); form.append('duration', $('duration').value); form.append('ratio', mode === 'frames' ? 'adaptive' : $('ratio').value); if (mode === 'frames') { if ($('firstFile').files[0]) form.append('first_frame_file', $('firstFile').files[0]); if ($('lastFile').files[0]) form.append('last_frame_file', $('lastFile').files[0]); form.append('first_frame_url', $('firstUrl').value); form.append('last_frame_url', $('lastUrl').value); } if (mode === 'reference') { addFiles(form, 'reference_image_files', $('refImages')); addFiles(form, 'reference_video_files', $('refVideos')); addFiles(form, 'reference_audio_files', $('refAudios')); addUrls(form, 'reference_image_urls', $('refImageUrls')); addUrls(form, 'reference_video_urls', $('refVideoUrls')); addUrls(form, 'reference_audio_urls', $('refAudioUrls')); } return form; };
-      const imageFormData = () => { const form = new FormData(); form.append('prompt', $('prompt').value); form.append('version', $('imageModel').value); form.append('size', $('imageRatio').value); form.append('speed', $('imageSpeed').value); imageReferenceItems.forEach(item => form.append('reference_image_files', item.file)); return form; };
+      const isGatewayImage = () => Boolean($('imageModel').selectedOptions[0].closest('[data-gateway-image]'));
+      const isSeedream = () => $('imageModel').value === 'doubao-seedream-5-5-261028';
+      function syncImageControls() {
+        const gateway = isGatewayImage();
+        const seedream = isSeedream();
+        const gptImage = gateway && !seedream;
+        $('imageRatio').hidden = gptImage;
+        $('imageSpeed').hidden = gateway;
+        $('seedreamSize').hidden = !seedream;
+        $('gptImageSize').hidden = !gptImage;
+        $('gptImageQuality').hidden = !gptImage;
+        const showReferences = currentMode() === 'image';
+        $('imageReferenceAdd').hidden = !showReferences;
+        $('imageReferencePreviews').hidden = !showReferences;
+      }
+      function imageFormData() {
+        const form = new FormData();
+        const model = $('imageModel').value;
+        form.append('prompt', $('prompt').value);
+        if (isGatewayImage()) {
+          form.append('model', model);
+          form.append('size', $(isSeedream() ? 'seedreamSize' : 'gptImageSize').value);
+          if (isSeedream()) form.append('ratio', $('imageRatio').value);
+          else form.append('quality', $('gptImageQuality').value);
+        } else {
+          form.append('version', model);
+          form.append('size', $('imageRatio').value);
+          form.append('speed', $('imageSpeed').value);
+        }
+        imageReferenceItems.forEach(item => form.append('reference_image_files', item.file));
+        return form;
+      }
       const fetchJson = async (url, options = {}) => { const res = await fetch(url, options); const data = await res.json().catch(() => ({error: '本地服务响应异常。'})); if (!res.ok) throw new Error(data.error || '请求失败。'); return data; };
       const formatSubmissionTime = () => `提交时间 ${new Intl.DateTimeFormat('zh-CN', {hour: '2-digit', minute: '2-digit', hour12: false}).format(new Date())}`;
       function queueItem(taskId) { return queueItems.find(item => item.id === taskId); }
@@ -123,10 +178,10 @@
       function addQueueItem(item) { queueItems.unshift(item); renderQueue(); }
       function updateQueueItem(taskId, patch) { const item = queueItem(taskId); if (!item) return null; Object.assign(item, patch); renderQueue(); return item; }
       function updateSummary() { const mode = currentMode(); const isFrames = mode === 'frames'; $('modeLabel').textContent = mode === 'text' ? '✦ 文生视频' : isFrames ? '◫ 首尾帧模式' : mode === 'image' ? '◉ 生成图片' : '◎ 智能参考'; $('ratio').disabled = isFrames; $('ratioTip').hidden = !isFrames; }
-      function modeChanged() { const mode = currentMode(), isImage = mode === 'image'; $('composition').dataset.mode = mode; document.querySelector('.composer').classList.toggle('image-mode', isImage); $('assetSlots').hidden = mode === 'text'; $('referenceAdd').hidden = mode !== 'reference'; $('referencePreviews').hidden = mode !== 'reference'; $('imageReferenceAdd').hidden = !isImage; $('imageReferencePreviews').hidden = !isImage; $('firstFrameSlot').hidden = mode !== 'frames'; $('lastFrameSlot').hidden = mode !== 'frames'; $('videoParams').hidden = isImage; $('imageParams').hidden = !isImage; $('frameMedia').hidden = true; $('referenceMedia').hidden = true; updateSummary(); }
+      function modeChanged() { const mode = currentMode(), isImage = mode === 'image'; $('composition').dataset.mode = mode; document.querySelector('.composer').classList.toggle('image-mode', isImage); $('assetSlots').hidden = mode === 'text'; if (isImage) $('imageModel').value = 'gpt-image-2.5-sunburst'; $('referenceAdd').hidden = mode !== 'reference'; $('referencePreviews').hidden = mode !== 'reference'; syncImageControls(); $('firstFrameSlot').hidden = mode !== 'frames'; $('lastFrameSlot').hidden = mode !== 'frames'; $('videoParams').hidden = isImage; $('imageParams').hidden = !isImage; $('frameMedia').hidden = true; $('referenceMedia').hidden = true; updateSummary(); }
       async function updateKeyStatus() { const data = await fetchJson('/api/status'); const ready = data.tokenhub_configured || data.apimart_configured || data.qallm_configured; $('keyText').textContent = ready ? '本机密钥已就绪' : '配置 API Key'; $('keyDot').classList.toggle('ready', ready); }
-      function showFlash(message, type = 'error') { const flash = $('flash'); flash.textContent = message; flash.classList.toggle('success', type === 'success'); }
-      function clearFlash() { const flash = $('flash'); flash.textContent = ''; flash.classList.remove('success'); }
+      function showFlash(message, type = 'error') { const flash = $('flash'); flash.textContent = message; flash.classList.toggle('success', type === 'success'); flash.classList.toggle('pending', type === 'pending'); }
+      function clearFlash() { showFlash(''); }
       function showResult() { $('result').replaceChildren(); $('result').classList.remove('active'); }
       function setSubmitting(submitting) { const button = $('generate'); button.disabled = submitting; button.classList.toggle('is-submitting', submitting); button.querySelector('img').src = submitting ? 'figma-assets/queue-spinner.svg' : 'figma-assets/asset-5.svg'; }
       function scheduleTaskQuery(taskId, delay = 5000) { const prior = queueTimers.get(taskId); if (prior) clearTimeout(prior); queueTimers.set(taskId, setTimeout(() => queryTask(taskId), delay)); }
@@ -142,8 +197,10 @@
           return;
         }
         const provider = isImage ? 'image' : seedanceMaxDurations.has($('videoModel').value) ? 'seedance' : 'h3';
+        const submittedAt = formatSubmissionTime();
         clearFlash();
         setSubmitting(true);
+        if (isImage && isGatewayImage()) showFlash('正在生成图片…', 'pending');
         try {
           const endpoint = isImage ? '/api/images/generate' : dry ? '/api/dry-run' : '/api/generate';
           const result = await fetchJson(endpoint, {method: 'POST', body: isImage ? imageFormData() : formData()});
@@ -154,10 +211,11 @@
             return;
           }
           const taskId = result.task_id;
-          addQueueItem({id: taskId, prompt, status: 'running', submittedAt: formatSubmissionTime(), downloaded: false, outputUrl: null, provider, progress: isImage ? 0 : null, demo: false});
-          showFlash('任务已成功提交', 'success');
+          const outputUrl = isImage ? result.image_paths?.[0] || null : null;
+          addQueueItem({id: taskId, prompt, status: outputUrl ? 'done' : 'running', submittedAt, downloaded: Boolean(outputUrl), outputUrl, provider, progress: isImage && !outputUrl ? 0 : null, demo: false});
+          showFlash(outputUrl ? '图片已生成并保存' : '任务已成功提交', 'success');
           showResult();
-          scheduleTaskQuery(taskId, 1200);
+          if (!outputUrl) scheduleTaskQuery(taskId, 1200);
         } catch (error) {
           showFlash(`提交失败：${error.message}`);
         } finally {
@@ -165,6 +223,7 @@
         }
       }
       $('modes').addEventListener('change', modeChanged); $('videoModel').onchange = () => { syncVideoModel(); updateSummary(); }; $('resolution').onchange = updateSummary; $('duration').onchange = updateSummary; $('ratio').onchange = updateSummary; $('modeButton').onclick = () => { const all = ['text','frames','reference'], index = all.indexOf(currentMode()); setMode(all[(index + 1) % all.length]); }; $('generate').onclick = () => submit(false); $('dryRun').onclick = () => submit(true);
+      $('imageModel').onchange = syncImageControls;
       document.querySelectorAll('[data-prompt]').forEach(button => button.onclick = () => { $('prompt').value = button.dataset.prompt; $('prompt').focus(); window.scrollTo({top: $('prompt').getBoundingClientRect().top + window.scrollY - 120, behavior: 'smooth'}); });
       function showToast(message) { const toast = $('toast'); toast.textContent = message; toast.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.classList.remove('show'), 2600); }
       function syncReferenceInputs() { const images = new DataTransfer(), videos = new DataTransfer(); referenceItems.forEach(item => (item.kind === 'image' ? images : videos).items.add(item.file)); $('refImages').files = images.files; $('refVideos').files = videos.files; }
@@ -172,7 +231,7 @@
       function renderImageReferencePreviews() { const container = $('imageReferencePreviews'); container.replaceChildren(); imageReferenceItems.forEach(item => { const preview = document.createElement('div'); preview.className = 'asset-preview'; const image = document.createElement('img'); image.src = item.url; image.alt = '图片参考'; preview.append(image); const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'preview-remove'; remove.setAttribute('aria-label', '删除图片参考'); remove.textContent = '×'; remove.onclick = () => { const index = imageReferenceItems.indexOf(item); if (index >= 0) imageReferenceItems.splice(index, 1); URL.revokeObjectURL(item.url); renderImageReferencePreviews(); }; preview.append(remove); container.append(preview); }); }
       function renderFramePreview(kind) { const input = $(kind === 'first' ? 'firstFile' : 'lastFile'); const slot = $(kind === 'first' ? 'firstFrameSlot' : 'lastFrameSlot'); const add = $(kind === 'first' ? 'firstFrameAdd' : 'lastFrameAdd'); const prior = slot.querySelector('.asset-preview'); if (prior) prior.remove(); const file = input.files[0]; if (!file) { add.hidden = false; return; } add.hidden = true; const preview = document.createElement('div'); preview.className = 'asset-preview'; const image = document.createElement('img'); image.src = URL.createObjectURL(file); image.alt = kind === 'first' ? '首帧参考' : '尾帧参考'; preview.append(image); const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'preview-remove'; remove.setAttribute('aria-label', `删除${kind === 'first' ? '首帧' : '尾帧'}`); remove.textContent = '×'; remove.onclick = () => { URL.revokeObjectURL(image.src); input.value = ''; renderFramePreview(kind); }; preview.append(remove); slot.append(preview); }
       function matchReferenceRatio(file) { const source = URL.createObjectURL(file); const image = new Image(); image.onload = () => { const ratio = image.naturalWidth / image.naturalHeight; const choices = [['16:9', 16 / 9], ['9:16', 9 / 16], ['3:4', 3 / 4], ['4:3', 4 / 3], ['1:1', 1], ['21:9', 21 / 9]]; const closest = choices.reduce((best, choice) => Math.abs(Math.log(ratio / choice[1])) < Math.abs(Math.log(ratio / best[1])) ? choice : best); $('ratio').value = closest[0]; URL.revokeObjectURL(source); }; image.onerror = () => URL.revokeObjectURL(source); image.src = source; }
-      function addReferenceFiles(files) { if (currentMode() === 'image') { const images = files.filter(file => file.type.startsWith('image/')); if (!images.length) { showFlash('生成图片仅支持添加图片参考。'); return; } images.forEach(file => imageReferenceItems.push({file, url: URL.createObjectURL(file)})); renderImageReferencePreviews(); return; } const eligible = files.filter(file => file.type.startsWith('image/') || file.type.startsWith('video/')); if (!eligible.length) { showFlash('请添加图片或视频参考。'); return; } if (currentMode() === 'frames') { const frame = eligible.find(file => file.type.startsWith('image/')); if (!frame) { showFlash('首尾帧模式只支持图片。'); return; } const target = $('firstFile').files.length ? 'lastFile' : 'firstFile'; const transfer = new DataTransfer(); transfer.items.add(frame); $(target).files = transfer.files; renderFramePreview(target === 'firstFile' ? 'first' : 'last'); } else { if (currentMode() === 'text') setMode('reference'); const isFirstReferenceImage = !referenceItems.some(item => item.kind === 'image'); const firstImage = isFirstReferenceImage ? eligible.find(file => file.type.startsWith('image/')) : null; eligible.forEach(file => referenceItems.push({ file, kind: file.type.startsWith('image/') ? 'image' : 'video', url: URL.createObjectURL(file) })); if (firstImage) matchReferenceRatio(firstImage); syncReferenceInputs(); renderReferencePreviews(); } }
+      function addReferenceFiles(files) { if (currentMode() === 'image') { const images = files.filter(file => file.type.startsWith('image/')); if (!images.length) { showFlash('生成图片仅支持添加图片参考。'); return; } if (isSeedream() && imageReferenceItems.length + images.length > 10) { showFlash('Seedream 5.5 最多支持 10 张参考图。'); return; } images.forEach(file => imageReferenceItems.push({file, url: URL.createObjectURL(file)})); renderImageReferencePreviews(); return; } const eligible = files.filter(file => file.type.startsWith('image/') || file.type.startsWith('video/')); if (!eligible.length) { showFlash('请添加图片或视频参考。'); return; } if (currentMode() === 'frames') { const frame = eligible.find(file => file.type.startsWith('image/')); if (!frame) { showFlash('首尾帧模式只支持图片。'); return; } const target = $('firstFile').files.length ? 'lastFile' : 'firstFile'; const transfer = new DataTransfer(); transfer.items.add(frame); $(target).files = transfer.files; renderFramePreview(target === 'firstFile' ? 'first' : 'last'); } else { if (currentMode() === 'text') setMode('reference'); const isFirstReferenceImage = !referenceItems.some(item => item.kind === 'image'); const firstImage = isFirstReferenceImage ? eligible.find(file => file.type.startsWith('image/')) : null; eligible.forEach(file => referenceItems.push({ file, kind: file.type.startsWith('image/') ? 'image' : 'video', url: URL.createObjectURL(file) })); if (firstImage) matchReferenceRatio(firstImage); syncReferenceInputs(); renderReferencePreviews(); } }
       $('quickAsset').onchange = () => { addReferenceFiles([...$('quickAsset').files]); $('quickAsset').value = ''; };
       $('imageAsset').onchange = () => { addReferenceFiles([...$('imageAsset').files]); $('imageAsset').value = ''; };
       $('firstFile').onchange = () => renderFramePreview('first'); $('lastFile').onchange = () => renderFramePreview('last');
