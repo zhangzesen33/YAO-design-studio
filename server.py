@@ -42,7 +42,7 @@ QALLM_BASE_URL = "https://qallm-api.mechlabs.cn/v1"
 SEEDREAM_IMAGE_MODEL = "doubao-seedream-5-5-261028"
 SEEDREAM_MAX_REFERENCE_IMAGES = 10
 GPT_IMAGE_MODELS = {"gpt-image-2.5-flare", "gpt-image-2.5-sunburst"}
-SEEDANCE_MODELS = {
+QALLM_VIDEO_MODELS = {
     "seedance-2.0": {
         "id": "doubao-seedance-2-0",
         "label": "Seedance 2.0",
@@ -57,8 +57,15 @@ SEEDANCE_MODELS = {
         "resolutions": {"480p", "720p", "1080p"},
         "reference_limits": (30, 10, 10),
     },
+    "happywan": {
+        "id": "happywan",
+        "label": "HappyWan",
+        "max_duration": 45,
+        "resolutions": {"480p", "720p", "1080p"},
+        "reference_limits": (30, 10, 10),
+    },
 }
-SEEDANCE_TASKS_PATH = "/contents/generations/tasks"
+QALLM_VIDEO_TASKS_PATH = "/contents/generations/tasks"
 MAX_UPLOAD_BYTES = 52 * 1024 * 1024
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,180}$")
 
@@ -239,7 +246,7 @@ def qallm_error_message(details: dict[str, Any], key: str, fallback: str, reques
     return message.replace(key, "[已隐藏]")
 
 
-def seedance_api_request(method: str, path: str, key: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+def qallm_video_request(method: str, path: str, key: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
     request = urlrequest.Request(
         QALLM_BASE_URL + path,
@@ -486,21 +493,23 @@ def download_apimart_images(task_id: str, task: dict[str, Any]) -> tuple[list[st
     return local_urls, relative_file_url(str(metadata_path)) or ""
 
 
-def download_seedance_video(task_id: str, task: dict[str, Any]) -> str:
+def download_qallm_video(task_id: str, task: dict[str, Any]) -> str:
     content = task.get("content")
     video_url = content.get("video_url") if isinstance(content, dict) else None
     if not isinstance(video_url, str) or not video_url.startswith(("http://", "https://")):
-        raise ValueError("Seedance 任务已完成，但未返回视频下载地址。")
-    destination = OUTPUT_ROOT / f"seedance-{safe_output_stem(task_id)}.mp4"
-    temporary = destination.with_suffix(".mp4.part")
+        raise ValueError("要务网关视频任务已完成，但未返回下载地址。")
+    prefix = "happywan" if task_id.startswith("hw-") else "seedance"
+    destination = OUTPUT_ROOT / f"{prefix}-{safe_output_stem(task_id)}.mp4"
+    temporary = destination.with_suffix(f".{uuid.uuid4().hex}.part")
     request = urlrequest.Request(video_url, headers={"User-Agent": "MiniMax-H3-Studio/1.0"})
     try:
         with urlrequest.urlopen(request, timeout=180) as response, temporary.open("wb") as handle:
             shutil.copyfileobj(response, handle, length=1024 * 1024)
+        temporary.replace(destination)
     except (urlerror.URLError, OSError) as error:
+        raise ValueError(f"要务网关视频下载失败：{error}") from None
+    finally:
         temporary.unlink(missing_ok=True)
-        raise ValueError(f"Seedance 视频下载失败：{error}") from None
-    temporary.replace(destination)
     return relative_file_url(str(destination)) or ""
 
 
@@ -603,8 +612,8 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json(HTTPStatus.OK, {"ok": True, "provider": provider, "key_configured": True})
                 return
             if path == "/api/dry-run":
-                if field_value(form, "video_model") in SEEDANCE_MODELS:
-                    payload = self.seedance_request_payload(form)
+                if field_value(form, "video_model") in QALLM_VIDEO_MODELS:
+                    payload = self.qallm_video_payload(form)
                     summary = {name: payload[name] for name in ("model", "resolution", "duration", "ratio")}
                     summary["mode"] = field_value(form, "mode") or "text"
                     self.send_json(HTTPStatus.OK, {"dry_run": True, "request": summary})
@@ -614,12 +623,12 @@ class AppHandler(BaseHTTPRequestHandler):
                 self.send_json(HTTPStatus.OK, payload)
                 return
             if path == "/api/generate":
-                if field_value(form, "video_model") in SEEDANCE_MODELS:
+                if field_value(form, "video_model") in QALLM_VIDEO_MODELS:
                     key = secret_for("qallm")
                     if not key:
                         self.send_json(HTTPStatus.PRECONDITION_REQUIRED, {"error": "请先配置要务测试网关 QALLM_API_KEY。", "type": "missing_key"})
                         return
-                    self.send_json(HTTPStatus.OK, self.seedance_generation(form, key))
+                    self.send_json(HTTPStatus.OK, self.qallm_video_generation(form, key))
                     return
                 if not key_is_configured("tokenhub"):
                     self.send_json(HTTPStatus.PRECONDITION_REQUIRED, {"error": "请先在本机钥匙串中配置 TokenHub API Key。", "type": "missing_key"})
@@ -629,7 +638,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 status = HTTPStatus.OK if not payload.get("error") else HTTPStatus.BAD_REQUEST
                 self.send_json(status, payload)
                 return
-            if path == "/api/seedance/task":
+            if path in {"/api/seedance/task", "/api/qallm/video/task"}:
                 task_id = field_value(form, "task_id")
                 if not TASK_ID_RE.fullmatch(task_id):
                     raise ValueError("任务 ID 格式不正确。")
@@ -637,7 +646,7 @@ class AppHandler(BaseHTTPRequestHandler):
                 if not key:
                     self.send_json(HTTPStatus.PRECONDITION_REQUIRED, {"error": "请先配置要务测试网关 QALLM_API_KEY。", "type": "missing_key"})
                     return
-                task = seedance_api_request("GET", f"{SEEDANCE_TASKS_PATH}/{task_id}", key)
+                task = qallm_video_request("GET", f"{QALLM_VIDEO_TASKS_PATH}/{task_id}", key)
                 status_name = str(task.get("status", "unknown")).lower()
                 response: dict[str, Any] = {"task_id": task.get("id") or task_id, "status": status_name}
                 if status_name in {"failed", "cancelled", "expired"}:
@@ -646,7 +655,7 @@ class AppHandler(BaseHTTPRequestHandler):
                         response["error_code"] = str(error_info.get("code") or "")
                         response["error_message"] = str(error_info.get("message") or "").replace(key, "[已隐藏]")
                 if status_name == "succeeded" and field_value(form, "download") == "true":
-                    response["video_path_url"] = download_seedance_video(task_id, task)
+                    response["video_path_url"] = download_qallm_video(task_id, task)
                 self.send_json(HTTPStatus.OK, response)
                 return
             if path == "/api/images/generate":
@@ -765,11 +774,12 @@ class AppHandler(BaseHTTPRequestHandler):
         command.append("--dry-run" if dry_run else "--no-wait")
         return command
 
-    def seedance_request_payload(self, form: cgi.FieldStorage) -> dict[str, Any]:
+    def qallm_video_payload(self, form: cgi.FieldStorage) -> dict[str, Any]:
         model = field_value(form, "video_model")
-        profile = SEEDANCE_MODELS[model]
+        profile = QALLM_VIDEO_MODELS[model]
         label = profile["label"]
         is_seedance_20 = model == "seedance-2.0"
+        is_happywan = model == "happywan"
         prompt = field_value(form, "prompt")
         if not prompt:
             raise ValueError("请填写视频提示词。")
@@ -787,12 +797,16 @@ class AppHandler(BaseHTTPRequestHandler):
         except ValueError:
             raise ValueError("视频时长不正确。") from None
         max_duration = profile["max_duration"]
-        if not (4 <= duration <= max_duration or (is_seedance_20 and duration == -1)):
-            allowed_duration = "4–15 秒或自动（-1）" if is_seedance_20 else "4–30 秒"
+        min_duration = 2 if is_happywan else 4
+        allows_auto = is_seedance_20 or is_happywan
+        if not (min_duration <= duration <= max_duration or (allows_auto and duration == -1)):
+            allowed_duration = f"{min_duration}–{max_duration} 秒"
+            if allows_auto:
+                allowed_duration += "或自动（-1）"
             raise ValueError(f"{label} 视频时长须为 {allowed_duration}。")
         ratio = field_value(form, "ratio") or ("adaptive" if is_seedance_20 else "9:16")
         ratios = {"16:9", "9:16", "3:4", "4:3", "1:1", "21:9"}
-        if is_seedance_20:
+        if allows_auto:
             ratios.add("adaptive")
         if selected_mode == "frames":
             ratio = "adaptive"
@@ -830,7 +844,11 @@ class AppHandler(BaseHTTPRequestHandler):
                 if not isinstance(values, list):
                     values = [values]
                 if any(getattr(item, "filename", None) for item in values):
-                    raise ValueError(f"{label} 的视频和音频参考请使用公开 URL 或网关可访问的 asset:// 素材。")
+                    source_hint = "公开 HTTP(S) 链接" if is_happywan else "公开 URL 或网关可访问的 asset:// 素材"
+                    raise ValueError(f"{label} 的视频和音频参考请使用{source_hint}。")
+            if is_happywan and any(urlparse(source).scheme not in {"http", "https"} or not urlparse(source).hostname
+                                  for source in video_urls + audio_urls):
+                raise ValueError("HappyWan 的参考视频和音频需要公开的 HTTP(S) 链接。")
             if not (image_urls or video_urls or audio_urls):
                 raise ValueError("智能参考模式至少需要一个参考素材。")
             max_images, max_videos, max_audios = profile["reference_limits"]
@@ -855,10 +873,12 @@ class AppHandler(BaseHTTPRequestHandler):
         }
         if selected_mode == "reference" and not is_seedance_20:
             request_payload["omni_reference_task_type"] = "reference"
+        elif is_happywan:
+            request_payload["omni_reference_task_type"] = "auto"
         return request_payload
 
-    def seedance_generation(self, form: cgi.FieldStorage, key: str) -> dict[str, Any]:
-        response = seedance_api_request("POST", SEEDANCE_TASKS_PATH, key, self.seedance_request_payload(form))
+    def qallm_video_generation(self, form: cgi.FieldStorage, key: str) -> dict[str, Any]:
+        response = qallm_video_request("POST", QALLM_VIDEO_TASKS_PATH, key, self.qallm_video_payload(form))
         task_id = response.get("id")
         if not task_id:
             raise ValueError("要务网关提交成功响应中缺少任务 ID。")
